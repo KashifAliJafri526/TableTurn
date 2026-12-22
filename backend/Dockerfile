@@ -5,9 +5,14 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 
+# Copy Prisma schema and configuration before generating the client
+COPY prisma ./prisma
+COPY prisma.config.ts ./
 COPY tsconfig.json ./
 COPY src ./src
 
+# Generate Prisma Client and compile TypeScript
+ENV DATABASE_URL="postgresql://postgres:postgres@localhost:5432/tableturn?schema=public"
 RUN npm run build
 
 FROM node:22-alpine
@@ -19,6 +24,9 @@ ENV NODE_ENV=production
 COPY package*.json ./
 RUN npm ci --omit=dev
 
+# Preserve the generated Prisma Client in production
+COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=builder /app/node_modules/@prisma/client ./node_modules/@prisma/client
 COPY --from=builder /app/dist ./dist
 
 EXPOSE 3000
