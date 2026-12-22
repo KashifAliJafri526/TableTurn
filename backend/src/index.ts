@@ -1,25 +1,39 @@
-import express from "express";
-const app = express();
+import "dotenv/config";
+import { createApp } from "./app";
+import { prisma } from "./db/prisma";
+import { createAuthenticate } from "./auth/authenticate";
+import { outletRepository } from "./repositories/outlet.repository";
+import { staffRepository } from "./repositories/staff.repository";
+
 const PORT = Number(process.env.PORT) || 3000;
+const JWT_SECRET = process.env.JWT_SECRET;
 
-app.use(express.json());
+if (!JWT_SECRET || Buffer.byteLength(JWT_SECRET, "utf8") < 32) {
+  throw new Error("A secure JWT_SECRET of at least 32 bytes is required");
+}
 
-app.get("/", (_req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "TableTurn API is running",
-  });
+const authenticate = createAuthenticate(
+  staffRepository,
+  JWT_SECRET
+);
+
+const app = createApp({
+  outletRepository,
+  authenticate,
 });
 
-app.get("/health", (_req, res) => {
-  res.status(200).json({
-    success: true,
-    status: "healthy",
-    service: "TableTurn API",
-    timestamp: new Date().toISOString(),
-  });
-});
-
-app.listen(PORT, "0.0.0.0", () => {
+const server = app.listen(PORT, "0.0.0.0", () => {
   console.log(`TableTurn API running on port ${PORT}`);
 });
+
+async function shutdown() {
+  console.log("Shutting down TableTurn API...");
+
+  server.close(async () => {
+    await prisma.$disconnect();
+    process.exit(0);
+  });
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

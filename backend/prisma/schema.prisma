@@ -1,0 +1,81 @@
+// TableTurn multi-tenant database schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum StaffRole {
+  ADMINISTRATOR
+  OUTLET_MANAGER
+  CASHIER
+  CAPTAIN
+  KITCHEN_STATION
+  HEAD_CHEF
+  VIEWER
+}
+
+model Company {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  outlets  Outlet[]
+  stations Station[]
+  staff    Staff[]
+}
+
+model Outlet {
+  id        String   @id @default(cuid())
+  companyId String
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company  Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  stations Station[]
+  staff    Staff[]
+
+  @@unique([id, companyId])
+  @@unique([companyId, name])
+  @@index([companyId])
+}
+
+model Station {
+  id        String   @id @default(cuid())
+  companyId String
+  outletId  String
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  outlet  Outlet  @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Cascade)
+
+  @@unique([outletId, name])
+  @@index([companyId])
+  @@index([outletId, companyId])
+}
+
+model Staff {
+  id        String    @id @default(cuid())
+  companyId String
+  outletId  String?
+  name      String
+  role      StaffRole
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  outlet  Outlet? @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([outletId, companyId])
+  @@index([companyId, role])
+}
