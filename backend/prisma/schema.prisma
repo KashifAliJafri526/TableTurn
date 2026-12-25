@@ -35,6 +35,11 @@ enum OrderStatus {
   CANCELLED
 }
 
+enum KitchenTicketStatus {
+  PENDING
+  READY
+}
+
 model Company {
   id        String   @id @default(cuid())
   name      String
@@ -74,9 +79,13 @@ model Station {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  outlet  Outlet  @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Cascade)
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  outlet         Outlet          @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Cascade)
+  menuItems      MenuItem[]
+  kitchenTickets KitchenTicket[]
 
+  @@unique([id, outletId])
+  @@unique([id, outletId, companyId])
   @@unique([outletId, name])
   @@index([companyId])
   @@index([outletId, companyId])
@@ -106,21 +115,47 @@ model MenuItem {
   id          String   @id @default(cuid())
   companyId   String
   outletId    String
+  stationId   String?
   name        String
+  shortName   String?
   description String?
+  category    String?
+  gstRate     Decimal  @default(0) @db.Decimal(5, 2)
   price       Decimal  @db.Decimal(10, 2)
   isAvailable Boolean  @default(true)
+  isActive    Boolean  @default(true)
+  isCombo     Boolean  @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  outlet  Outlet  @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Cascade)
+  company Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  outlet  Outlet   @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Cascade)
+  station Station? @relation(fields: [stationId, outletId, companyId], references: [id, outletId, companyId], onDelete: Restrict)
 
-  orderItems OrderItem[]
+  orderItems         OrderItem[]
+  comboComponents    MenuItemComponent[] @relation("ComboParent")
+  componentOf        MenuItemComponent[] @relation("ComboComponent")
+  kitchenTicketItems KitchenTicketItem[]
 
   @@unique([id, outletId])
   @@index([companyId, outletId])
   @@index([outletId, isAvailable])
+  @@index([stationId, outletId])
+}
+
+model MenuItemComponent {
+  id                  String @id @default(cuid())
+  outletId            String
+  comboMenuItemId     String
+  componentMenuItemId String
+  quantity            Int    @default(1)
+
+  comboMenuItem     MenuItem @relation("ComboParent", fields: [comboMenuItemId, outletId], references: [id, outletId], onDelete: Cascade)
+  componentMenuItem MenuItem @relation("ComboComponent", fields: [componentMenuItemId, outletId], references: [id, outletId], onDelete: Restrict)
+
+  @@unique([comboMenuItemId, componentMenuItemId])
+  @@index([outletId])
+  @@index([componentMenuItemId, outletId])
 }
 
 model Order {
@@ -138,9 +173,11 @@ model Order {
   outlet  Outlet  @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Restrict)
   staff   Staff   @relation(fields: [staffId, companyId], references: [id, companyId], onDelete: Restrict)
 
-  items OrderItem[]
+  items          OrderItem[]
+  kitchenTickets KitchenTicket[]
 
   @@unique([id, outletId])
+  @@unique([id, outletId, companyId])
   @@index([companyId, outletId])
   @@index([outletId, status])
   @@index([staffId])
@@ -156,10 +193,55 @@ model OrderItem {
   unitPrice  Decimal @db.Decimal(10, 2)
   subtotal   Decimal @db.Decimal(12, 2)
 
-  order Order @relation(fields: [orderId, outletId], references: [id, outletId], onDelete: Cascade)
+  order              Order               @relation(fields: [orderId, outletId], references: [id, outletId], onDelete: Cascade)
+  menuItem           MenuItem            @relation(fields: [menuItemId, outletId], references: [id, outletId], onDelete: Restrict)
+  kitchenTicketItems KitchenTicketItem[]
 
-  menuItem MenuItem @relation(fields: [menuItemId, outletId], references: [id, outletId], onDelete: Restrict)
-
+  @@unique([id, outletId])
+  @@unique([id, orderId, outletId])
   @@index([orderId, outletId])
+  @@index([menuItemId, outletId])
+}
+
+model KitchenTicket {
+  id            String              @id @default(cuid())
+  companyId     String
+  outletId      String
+  orderId       String
+  stationId     String
+  status        KitchenTicketStatus @default(PENDING)
+  readyAt       DateTime?
+  readyUndoUsed Boolean             @default(false)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  order   Order               @relation(fields: [orderId, outletId, companyId], references: [id, outletId, companyId], onDelete: Cascade)
+  station Station             @relation(fields: [stationId, outletId, companyId], references: [id, outletId, companyId], onDelete: Restrict)
+  items   KitchenTicketItem[]
+
+  @@unique([orderId, stationId])
+  @@unique([id, outletId])
+  @@unique([id, orderId, outletId])
+  @@index([companyId, outletId, stationId, status, createdAt])
+  @@index([orderId, outletId])
+}
+
+model KitchenTicketItem {
+  id          String  @id @default(cuid())
+  ticketId    String
+  orderId     String
+  outletId    String
+  orderItemId String
+  menuItemId  String
+  itemName    String
+  shortName   String?
+  quantity    Int
+
+  ticket    KitchenTicket @relation(fields: [ticketId, orderId, outletId], references: [id, orderId, outletId], onDelete: Cascade)
+  orderItem OrderItem     @relation(fields: [orderItemId, orderId, outletId], references: [id, orderId, outletId], onDelete: Restrict)
+  menuItem  MenuItem      @relation(fields: [menuItemId, outletId], references: [id, outletId], onDelete: Restrict)
+
+  @@index([ticketId, orderId, outletId])
+  @@index([orderItemId, orderId, outletId])
   @@index([menuItemId, outletId])
 }

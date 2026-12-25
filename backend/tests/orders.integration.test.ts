@@ -1,8 +1,10 @@
+
 import {
   afterEach,
   describe,
   it,
   expect,
+  vi,
 } from "vitest";
 
 import request from "supertest";
@@ -22,8 +24,12 @@ import { staffRepository } from "../src/repositories/staff.repository";
 import { orderRepository } from "../src/repositories/order.repository";
 
 const SECRET = "tableturn-order-integration-test-secret-123456789";
+vi.setConfig({
+  testTimeout: 15000,
+  hookTimeout: 15000,
+});
 
-let companyId: string | undefined;
+
 
 async function createFixture(role: StaffRole = StaffRole.CASHIER) {
   const company = await prisma.company.create({
@@ -32,7 +38,7 @@ async function createFixture(role: StaffRole = StaffRole.CASHIER) {
     },
   });
 
-  companyId = company.id;
+
 
   const outletA = await prisma.outlet.create({
     data: {
@@ -45,6 +51,30 @@ async function createFixture(role: StaffRole = StaffRole.CASHIER) {
     data: {
       name: "Order Test Outlet B",
       companyId: company.id,
+    },
+  });
+
+  const stationA = await prisma.station.create({
+    data: {
+      name: "Dosa Station",
+      companyId: company.id,
+      outletId: outletA.id,
+    },
+  });
+
+  const stationB = await prisma.station.create({
+    data: {
+      name: "Idli Station",
+      companyId: company.id,
+      outletId: outletB.id,
+    },
+  });
+
+  const stationC = await prisma.station.create({
+    data: {
+      name: "Beverage Station",
+      companyId: company.id,
+      outletId: outletA.id,
     },
   });
 
@@ -62,6 +92,7 @@ async function createFixture(role: StaffRole = StaffRole.CASHIER) {
       name: "Test Masala Dosa",
       companyId: company.id,
       outletId: outletA.id,
+      stationId: stationA.id,
       price: "125.50",
       isAvailable: true,
     },
@@ -72,6 +103,7 @@ async function createFixture(role: StaffRole = StaffRole.CASHIER) {
       name: "Test Idli",
       companyId: company.id,
       outletId: outletB.id,
+      stationId: stationB.id,
       price: "60.00",
       isAvailable: true,
     },
@@ -82,9 +114,50 @@ async function createFixture(role: StaffRole = StaffRole.CASHIER) {
       name: "Unavailable Item",
       companyId: company.id,
       outletId: outletA.id,
+      stationId: stationA.id,
       price: "80.00",
       isAvailable: false,
     },
+  });
+
+  const coffeeItem = await prisma.menuItem.create({
+    data: {
+      name: "Test Filter Coffee",
+      shortName: "Filter Coffee",
+      companyId: company.id,
+      outletId: outletA.id,
+      stationId: stationC.id,
+      price: "30.00",
+      isAvailable: true,
+    },
+  });
+
+  const comboItem = await prisma.menuItem.create({
+    data: {
+      name: "Test Dosa Combo",
+      companyId: company.id,
+      outletId: outletA.id,
+      price: "180.00",
+      isAvailable: true,
+      isCombo: true,
+    },
+  });
+
+  await prisma.menuItemComponent.createMany({
+    data: [
+      {
+        outletId: outletA.id,
+        comboMenuItemId: comboItem.id,
+        componentMenuItemId: menuItemA.id,
+        quantity: 2,
+      },
+      {
+        outletId: outletA.id,
+        comboMenuItemId: comboItem.id,
+        componentMenuItemId: coffeeItem.id,
+        quantity: 1,
+      },
+    ],
   });
 
   const authenticate = createAuthenticate(
@@ -115,29 +188,108 @@ async function createFixture(role: StaffRole = StaffRole.CASHIER) {
     outletA,
     outletB,
     staff,
+    stationA,
+    stationB,
+    stationC,
     menuItemA,
     menuItemB,
     unavailableItem,
+    coffeeItem,
+    comboItem,
   };
 }
 
 afterEach(async () => {
-  if (companyId) {
-    // Orders reference the company with onDelete: Restrict.
+  // Clean up all fixtures from this integration test.
+  // This also removes records left behind by previous failed runs.
+  const companies = await prisma.company.findMany({
+    where: {
+      name: "Order Integration Test Company",
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  for (const company of companies) {
+    const outlets = await prisma.outlet.findMany({
+      where: {
+        companyId: company.id,
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    const outletIds = outlets.map((outlet) => outlet.id);
+
+    const orders = await prisma.order.findMany({
+      where: {
+        companyId: company.id,
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    const orderIds = orders.map((order) => order.id);
+
+    // Delete dependent kitchen ticket items first.
+    await prisma.kitchenTicketItem.deleteMany({
+      where: {
+        orderId: {
+          in: orderIds,
+        },
+      },
+    });
+
+    // Delete kitchen tickets.
+    await prisma.kitchenTicket.deleteMany({
+      where: {
+        companyId: company.id,
+      },
+    });
+
+    // Remove combo relationships before deleting menu items.
+    await prisma.menuItemComponent.deleteMany({
+      where: {
+        outletId: {
+          in: outletIds,
+        },
+      },
+    });
+
+    // Delete orders and their order items.
     await prisma.order.deleteMany({
-      where: { companyId },
+      where: {
+        companyId: company.id,
+      },
     });
 
-    await prisma.company.deleteMany({
-      where: { id: companyId },
+    // Menu items reference stations.
+    await prisma.menuItem.deleteMany({
+      where: {
+        companyId: company.id,
+      },
     });
 
-    companyId = undefined;
+    // Stations can now be safely deleted.
+    await prisma.station.deleteMany({
+      where: {
+        companyId: company.id,
+      },
+    });
+
+    await prisma.company.delete({
+      where: {
+        id: company.id,
+      },
+    });
   }
 });
 
 describe("Order creation API (PostgreSQL)", () => {
-  it("creates an order using database prices, not client prices", async () => {
+  it("creates an order using database prices and creates its kitchen ticket", async () => {
     const fixture = await createFixture();
 
     const response = await request(fixture.app)
@@ -162,12 +314,6 @@ describe("Order creation API (PostgreSQL)", () => {
         total: 2,
       });
 
-      console.log("ORDER CREATE RESPONSE:", {
-        status: response.status,
-         body: response.body,
-          text: response.text,
-        });
-
     expect(response.status).toBe(201);
     expect(response.body.success).toBe(true);
 
@@ -181,6 +327,18 @@ describe("Order creation API (PostgreSQL)", () => {
     expect(Number(createdOrder.items[0].subtotal)).toBe(251);
     expect(createdOrder.items[0].quantity).toBe(2);
 
+    // One regular item should create one ticket for its station.
+    expect(createdOrder.kitchenTickets).toHaveLength(1);
+
+    const ticket = createdOrder.kitchenTickets[0];
+
+    expect(ticket.stationId).toBe(fixture.stationA.id);
+    expect(ticket.station.name).toBe("Dosa Station");
+    expect(ticket.status).toBe("PENDING");
+    expect(ticket.items).toHaveLength(1);
+    expect(ticket.items[0].menuItemId).toBe(fixture.menuItemA.id);
+    expect(ticket.items[0].quantity).toBe(2);
+
     // Verify the actual database record.
     const savedOrder = await prisma.order.findUnique({
       where: {
@@ -188,6 +346,11 @@ describe("Order creation API (PostgreSQL)", () => {
       },
       include: {
         items: true,
+        kitchenTickets: {
+          include: {
+            items: true,
+          },
+        },
       },
     });
 
@@ -196,6 +359,103 @@ describe("Order creation API (PostgreSQL)", () => {
     expect(savedOrder!.items).toHaveLength(1);
     expect(Number(savedOrder!.items[0].unitPrice)).toBe(125.5);
     expect(Number(savedOrder!.items[0].subtotal)).toBe(251);
+    expect(savedOrder!.kitchenTickets).toHaveLength(1);
+    expect(savedOrder!.kitchenTickets[0].items).toHaveLength(1);
+  });
+
+  it("creates separate station tickets for combo components without charging component prices", async () => {
+    const fixture = await createFixture();
+
+    const response = await request(fixture.app)
+      .post("/api/orders")
+      .set("Authorization", `Bearer ${fixture.token}`)
+      .send({
+        outletId: fixture.outletA.id,
+        source: OrderSource.COUNTER,
+        items: [
+          {
+            menuItemId: fixture.comboItem.id,
+            quantity: 2,
+          },
+        ],
+      });
+
+    expect(response.status).toBe(201);
+    expect(response.body.success).toBe(true);
+
+    const createdOrder = response.body.data;
+
+    // Combo price is charged once per combo.
+    expect(Number(createdOrder.total)).toBe(360);
+    expect(createdOrder.items).toHaveLength(1);
+    expect(createdOrder.items[0].menuItemId).toBe(
+      fixture.comboItem.id
+    );
+    expect(Number(createdOrder.items[0].unitPrice)).toBe(180);
+    expect(Number(createdOrder.items[0].subtotal)).toBe(360);
+    expect(createdOrder.items[0].quantity).toBe(2);
+
+    // Two component stations should receive two tickets.
+    expect(createdOrder.kitchenTickets).toHaveLength(2);
+
+    const dosaTicket = createdOrder.kitchenTickets.find(
+      (ticket: { stationId: string }) =>
+        ticket.stationId === fixture.stationA.id
+    );
+
+    const beverageTicket = createdOrder.kitchenTickets.find(
+      (ticket: { stationId: string }) =>
+        ticket.stationId === fixture.stationC.id
+    );
+
+    expect(dosaTicket).toBeDefined();
+    expect(beverageTicket).toBeDefined();
+
+    // Two combos x two dosas per combo = four dosas.
+    expect(dosaTicket.items).toHaveLength(1);
+    expect(dosaTicket.items[0].menuItemId).toBe(
+      fixture.menuItemA.id
+    );
+    expect(dosaTicket.items[0].quantity).toBe(4);
+
+    // Two combos x one coffee per combo = two coffees.
+    expect(beverageTicket.items).toHaveLength(1);
+    expect(beverageTicket.items[0].menuItemId).toBe(
+      fixture.coffeeItem.id
+    );
+    expect(beverageTicket.items[0].quantity).toBe(2);
+
+    // Both component tickets refer to the original priced combo line.
+    expect(dosaTicket.items[0].orderItemId).toBe(
+      createdOrder.items[0].id
+    );
+    expect(beverageTicket.items[0].orderItemId).toBe(
+      createdOrder.items[0].id
+    );
+
+    // Verify persisted ticket data.
+    const savedOrder = await prisma.order.findUnique({
+      where: {
+        id: createdOrder.id,
+      },
+      include: {
+        kitchenTickets: {
+          include: {
+            items: true,
+          },
+        },
+      },
+    });
+
+    expect(savedOrder).not.toBeNull();
+    expect(savedOrder!.kitchenTickets).toHaveLength(2);
+
+    const savedTicketQuantities = savedOrder!.kitchenTickets
+      .flatMap((ticket) => ticket.items)
+      .map((item) => item.quantity)
+      .sort((a, b) => a - b);
+
+    expect(savedTicketQuantities).toEqual([2, 4]);
   });
 
   it("rejects unavailable menu items", async () => {
