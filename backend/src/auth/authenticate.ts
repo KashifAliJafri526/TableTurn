@@ -2,9 +2,10 @@ import type { Request, RequestHandler } from "express";
 import jwt from "jsonwebtoken";
 import type { StaffRole } from "@prisma/client";
 
-interface AuthenticatedStaff {
+export interface AuthenticatedStaff {
   staffId: string;
   companyId: string;
+  outletId: string | null;
   role: StaffRole;
 }
 
@@ -16,6 +17,7 @@ interface StaffLookup {
   findActiveById(staffId: string): Promise<{
     id: string;
     companyId: string;
+    outletId?: string | null;
     role: StaffRole;
     isActive: boolean;
   } | null>;
@@ -83,14 +85,17 @@ export function createAuthenticate(
       (req as AuthenticatedRequest).user = {
         staffId: staff.id,
         companyId: staff.companyId,
+        outletId: staff.outletId ?? null,
         role: staff.role,
       };
 
       next();
     } catch (error) {
-      if (error instanceof jwt.JsonWebTokenError ||
-          error instanceof jwt.TokenExpiredError ||
-          error instanceof jwt.NotBeforeError) {
+      if (
+        error instanceof jwt.JsonWebTokenError ||
+        error instanceof jwt.TokenExpiredError ||
+        error instanceof jwt.NotBeforeError
+      ) {
         res.status(401).json({
           success: false,
           message: "Invalid or expired authentication token",

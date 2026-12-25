@@ -10,6 +10,7 @@ export class StaffRepository {
       select: {
         id: true,
         companyId: true,
+        outletId: true,
         role: true,
         isActive: true,
       },

@@ -8,6 +8,7 @@ import { createApp } from "../src/app";
 import { createAuthenticate } from "../src/auth/authenticate";
 import { outletRepository } from "../src/repositories/outlet.repository";
 import { staffRepository } from "../src/repositories/staff.repository";
+import { orderRepository } from "../src/repositories/order.repository";
 
 const SECRET = "integration-test-secret-for-tableturn-123456789";
 
@@ -48,6 +49,7 @@ describe("Authenticated tenant isolation (PostgreSQL)", () => {
 
       const app = createApp({
         outletRepository,
+        orderRepository,
         authenticate,
       });
 

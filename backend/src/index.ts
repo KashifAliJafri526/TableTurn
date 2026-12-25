@@ -1,9 +1,12 @@
 import "dotenv/config";
+
 import { createApp } from "./app";
 import { prisma } from "./db/prisma";
 import { createAuthenticate } from "./auth/authenticate";
+
 import { outletRepository } from "./repositories/outlet.repository";
 import { staffRepository } from "./repositories/staff.repository";
+import { orderRepository } from "./repositories/order.repository";
 
 const PORT = Number(process.env.PORT) || 3000;
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -19,6 +22,7 @@ const authenticate = createAuthenticate(
 
 const app = createApp({
   outletRepository,
+  orderRepository,
   authenticate,
 });
 

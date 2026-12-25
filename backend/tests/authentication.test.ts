@@ -10,6 +10,7 @@ const SECRET = "test-secret-for-tableturn-authentication-123456789";
 const activeStaff = {
   id: "staff-1",
   companyId: "company-a",
+  outletId: "outlet-a",
   role: "OUTLET_MANAGER" as StaffRole,
   isActive: true,
 };
@@ -27,6 +28,11 @@ function createTestApp(staff: typeof activeStaff | null) {
     }),
   };
 
+  // Mock order repository for app dependency injection.
+  const orderRepository = {
+    create: vi.fn().mockResolvedValue(null),
+  };
+
   const authenticate = createAuthenticate(
     staffRepository,
     SECRET
@@ -34,6 +40,7 @@ function createTestApp(staff: typeof activeStaff | null) {
 
   const app = createApp({
     outletRepository,
+    orderRepository,
     authenticate,
   });
 
@@ -41,6 +48,7 @@ function createTestApp(staff: typeof activeStaff | null) {
     app,
     staffRepository,
     outletRepository,
+    orderRepository,
   };
 }
 
@@ -109,7 +117,7 @@ describe("JWT authentication", () => {
       .toHaveBeenCalledWith("inactive-staff");
   });
 
-  it("authenticates active staff using database company and role", async () => {
+  it("authenticates active staff using database company, role and outlet", async () => {
     const {
       app,
       staffRepository,
@@ -120,6 +128,7 @@ describe("JWT authentication", () => {
       {
         companyId: "company-b",
         role: "ADMINISTRATOR",
+        outletId: "outlet-b",
       },
       SECRET,
       {
@@ -138,7 +147,7 @@ describe("JWT authentication", () => {
     expect(staffRepository.findActiveById)
       .toHaveBeenCalledWith("staff-1");
 
-    // The database company ID wins over the untrusted token claim.
+    // Database company ID wins over the untrusted JWT claim.
     expect(outletRepository.findByIdForCompany)
       .toHaveBeenCalledWith("outlet-a", "company-a");
   });

@@ -19,15 +19,33 @@ enum StaffRole {
   VIEWER
 }
 
+enum OrderSource {
+  COUNTER
+  CAPTAIN
+  TABLE_QR
+  ORDER_DESK
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PREPARING
+  READY
+  COMPLETED
+  CANCELLED
+}
+
 model Company {
   id        String   @id @default(cuid())
   name      String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  outlets  Outlet[]
-  stations Station[]
-  staff    Staff[]
+  outlets   Outlet[]
+  stations  Station[]
+  staff     Staff[]
+  menuItems MenuItem[]
+  orders    Order[]
 }
 
 model Outlet {
@@ -37,9 +55,11 @@ model Outlet {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  company  Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  stations Station[]
-  staff    Staff[]
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  stations  Station[]
+  staff     Staff[]
+  menuItems MenuItem[]
+  orders    Order[]
 
   @@unique([id, companyId])
   @@unique([companyId, name])
@@ -74,8 +94,72 @@ model Staff {
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
   outlet  Outlet? @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Cascade)
+  orders  Order[]
 
+  @@unique([id, companyId])
   @@index([companyId])
   @@index([outletId, companyId])
   @@index([companyId, role])
+}
+
+model MenuItem {
+  id          String   @id @default(cuid())
+  companyId   String
+  outletId    String
+  name        String
+  description String?
+  price       Decimal  @db.Decimal(10, 2)
+  isAvailable Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  outlet  Outlet  @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Cascade)
+
+  orderItems OrderItem[]
+
+  @@unique([id, outletId])
+  @@index([companyId, outletId])
+  @@index([outletId, isAvailable])
+}
+
+model Order {
+  id        String      @id @default(cuid())
+  companyId String
+  outletId  String
+  staffId   String
+  source    OrderSource
+  status    OrderStatus @default(PENDING)
+  total     Decimal     @default(0) @db.Decimal(12, 2)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  outlet  Outlet  @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Restrict)
+  staff   Staff   @relation(fields: [staffId, companyId], references: [id, companyId], onDelete: Restrict)
+
+  items OrderItem[]
+
+  @@unique([id, outletId])
+  @@index([companyId, outletId])
+  @@index([outletId, status])
+  @@index([staffId])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id         String  @id @default(cuid())
+  orderId    String
+  outletId   String
+  menuItemId String
+  quantity   Int
+  unitPrice  Decimal @db.Decimal(10, 2)
+  subtotal   Decimal @db.Decimal(12, 2)
+
+  order Order @relation(fields: [orderId, outletId], references: [id, outletId], onDelete: Cascade)
+
+  menuItem MenuItem @relation(fields: [menuItemId, outletId], references: [id, outletId], onDelete: Restrict)
+
+  @@index([orderId, outletId])
+  @@index([menuItemId, outletId])
 }
