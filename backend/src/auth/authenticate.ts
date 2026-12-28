@@ -6,6 +6,7 @@ export interface AuthenticatedStaff {
   staffId: string;
   companyId: string;
   outletId: string | null;
+  stationId: string | null;
   role: StaffRole;
 }
 
@@ -18,6 +19,7 @@ interface StaffLookup {
     id: string;
     companyId: string;
     outletId?: string | null;
+    stationId?: string | null;
     role: StaffRole;
     isActive: boolean;
   } | null>;
@@ -61,10 +63,7 @@ export function createAuthenticate(
         algorithms: ["HS256"],
       }) as JwtClaims;
 
-      if (
-        typeof claims.sub !== "string" ||
-        claims.sub.length === 0
-      ) {
+      if (typeof claims.sub !== "string" || claims.sub.length === 0) {
         res.status(401).json({
           success: false,
           message: "Invalid authentication token",
@@ -86,6 +85,7 @@ export function createAuthenticate(
         staffId: staff.id,
         companyId: staff.companyId,
         outletId: staff.outletId ?? null,
+        stationId: staff.stationId ?? null,
         role: staff.role,
       };
 

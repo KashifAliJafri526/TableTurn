@@ -15,11 +15,13 @@ import {
 } from "./auth/permissions";
 
 import type { CreateOrderInput } from "./repositories/order.repository";
+import type { KitchenTicketRepository } from "./repositories/kitchen-ticket.repository";
 
 interface StaffContext {
   staffId: string;
   companyId: string;
   outletId: string | null;
+  stationId: string | null;
   role: StaffRole;
 }
 
@@ -41,6 +43,7 @@ interface OrderRepository {
 interface AppDependencies {
   outletRepository: OutletRepository;
   orderRepository: OrderRepository;
+  kitchenTicketRepository?: KitchenTicketRepository;
   authenticate: RequestHandler;
 }
 
@@ -54,6 +57,7 @@ const SOURCE_PERMISSIONS: Record<OrderSource, Permission> = {
 export function createApp({
   outletRepository,
   orderRepository,
+  kitchenTicketRepository,
   authenticate,
 }: AppDependencies) {
   const app = express();
@@ -127,7 +131,6 @@ export function createApp({
 
       const body = req.body;
 
-      // Validate request body
       if (
         !body ||
         typeof body !== "object" ||
@@ -141,7 +144,6 @@ export function createApp({
 
       const { outletId, source, items } = body;
 
-      // Validate and normalize outlet ID
       if (
         typeof outletId !== "string" ||
         !outletId.trim()
@@ -154,7 +156,6 @@ export function createApp({
 
       const normalizedOutletId = outletId.trim();
 
-      // Validate order source
       if (
         typeof source !== "string" ||
         !Object.values(OrderSource).includes(
@@ -167,7 +168,6 @@ export function createApp({
         });
       }
 
-      // Validate order items
       if (
         !Array.isArray(items) ||
         items.length === 0
@@ -197,13 +197,11 @@ export function createApp({
         });
       }
 
-      // Normalize menu item IDs
       const normalizedItems = items.map((item) => ({
         menuItemId: item.menuItemId.trim(),
         quantity: item.quantity,
       }));
 
-      // Reject duplicate menu items
       const uniqueMenuItemIds = new Set(
         normalizedItems.map((item) => item.menuItemId)
       );
@@ -218,8 +216,6 @@ export function createApp({
       }
 
       const orderSource = source as OrderSource;
-
-      // Check source-specific role permission
       const permission = SOURCE_PERMISSIONS[orderSource];
 
       if (!canPerform(staff.role, permission)) {
@@ -230,7 +226,6 @@ export function createApp({
         });
       }
 
-      // Check staff outlet access
       if (
         !canAccessOutlet(
           staff.role,
@@ -244,7 +239,6 @@ export function createApp({
         });
       }
 
-      // Verify outlet belongs to authenticated company
       const outlet = await outletRepository.findByIdForCompany(
         normalizedOutletId,
         staff.companyId
@@ -257,9 +251,6 @@ export function createApp({
         });
       }
 
-      // Build order exclusively from authenticated context
-      // and validated request fields.
-      // Client-supplied prices are never used.
       const order = await orderRepository.create({
         companyId: staff.companyId,
         outletId: normalizedOutletId,
@@ -280,6 +271,219 @@ export function createApp({
         success: true,
         message: "Order created successfully",
         data: order,
+      });
+    }
+  );
+
+  // Get kitchen tickets
+  app.get(
+    "/api/v1/kitchen/tickets",
+    authenticate,
+    async (req, res) => {
+      const staff = (req as AuthenticatedRequest).user;
+
+      if (!staff) {
+        return res.status(401).json({
+          success: false,
+          message: "Unauthorized",
+        });
+      }
+
+      if (!kitchenTicketRepository) {
+        return res.status(503).json({
+          success: false,
+          message: "Kitchen ticket service is unavailable",
+        });
+      }
+
+      const requestedStation = req.query.station;
+
+      if (
+        requestedStation !== undefined &&
+        typeof requestedStation !== "string"
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid station query parameter",
+        });
+      }
+
+      let scope: {
+        companyId: string;
+        outletId?: string;
+        stationId?: string;
+      };
+
+      if (
+        canPerform(staff.role, "kitchen:tickets:read:assigned")
+      ) {
+        if (!staff.outletId || !staff.stationId) {
+          return res.status(403).json({
+            success: false,
+            message: "No kitchen station is assigned to this staff member",
+          });
+        }
+
+        if (
+          requestedStation &&
+          requestedStation !== staff.stationId
+        ) {
+          return res.status(403).json({
+            success: false,
+            message: "You cannot access another kitchen station",
+          });
+        }
+
+        scope = {
+          companyId: staff.companyId,
+          outletId: staff.outletId,
+          stationId: staff.stationId,
+        };
+      } else if (
+        canPerform(staff.role, "kitchen:tickets:read:all")
+      ) {
+        scope = {
+          companyId: staff.companyId,
+          ...(requestedStation
+            ? { stationId: requestedStation }
+            : {}),
+        };
+      } else {
+        return res.status(403).json({
+          success: false,
+          message: "You do not have permission to view kitchen tickets",
+        });
+      }
+
+      const tickets = await kitchenTicketRepository.findMany(scope);
+
+      return res.status(200).json({
+        success: true,
+        data: tickets,
+      });
+    }
+  );
+
+  // Mark a kitchen ticket ready or undo ready
+  app.post(
+    "/api/v1/kitchen/tickets/:id/ready",
+    authenticate,
+    async (req, res) => {
+      const staff = (req as AuthenticatedRequest).user;
+
+      if (!staff) {
+        return res.status(401).json({
+          success: false,
+          message: "Unauthorized",
+        });
+      }
+
+      if (!kitchenTicketRepository) {
+        return res.status(503).json({
+          success: false,
+          message: "Kitchen ticket service is unavailable",
+        });
+      }
+
+      if (
+        !canPerform(staff.role, "kitchen:tickets:mark-ready")
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: "You do not have permission to update kitchen tickets",
+        });
+      }
+
+      if (!staff.outletId || !staff.stationId) {
+        return res.status(403).json({
+          success: false,
+          message: "No kitchen station is assigned to this staff member",
+        });
+      }
+
+      const ticketId = req.params.id;
+
+      if (
+        typeof ticketId !== "string" ||
+        !ticketId.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "A valid ticket ID is required",
+        });
+      }
+
+      const action = req.body?.action ?? "MARK_READY";
+
+      if (
+        action !== "MARK_READY" &&
+        action !== "UNDO_READY"
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid action. Use MARK_READY or UNDO_READY",
+        });
+      }
+
+      const scope = {
+        companyId: staff.companyId,
+        outletId: staff.outletId,
+        stationId: staff.stationId,
+      };
+
+      const result =
+        action === "MARK_READY"
+          ? await kitchenTicketRepository.markReady(
+              ticketId.trim(),
+              scope
+            )
+          : await kitchenTicketRepository.undoReady(
+              ticketId.trim(),
+              scope
+            );
+
+      if (result.kind === "not_found") {
+        return res.status(404).json({
+          success: false,
+          message: "Kitchen ticket not found",
+        });
+      }
+
+      if (result.kind === "already_ready") {
+        return res.status(409).json({
+          success: false,
+          message: "Kitchen ticket is already ready",
+        });
+      }
+
+      if (result.kind === "not_ready") {
+        return res.status(409).json({
+          success: false,
+          message: "Kitchen ticket is not ready",
+        });
+      }
+
+      if (result.kind === "undo_expired") {
+        return res.status(409).json({
+          success: false,
+          message: "The 60-second undo window has expired",
+        });
+      }
+
+      if (result.kind === "undo_used") {
+        return res.status(409).json({
+          success: false,
+          message: "The undo action has already been used",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message:
+          action === "MARK_READY"
+            ? "Kitchen ticket marked as ready"
+            : "Kitchen ticket readiness undone",
+        data: result.data,
       });
     }
   );

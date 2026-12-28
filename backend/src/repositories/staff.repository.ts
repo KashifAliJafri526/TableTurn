@@ -11,6 +11,7 @@ export class StaffRepository {
         id: true,
         companyId: true,
         outletId: true,
+        stationId: true,
         role: true,
         isActive: true,
       },

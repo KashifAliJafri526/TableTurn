@@ -83,6 +83,7 @@ model Station {
   outlet         Outlet          @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Cascade)
   menuItems      MenuItem[]
   kitchenTickets KitchenTicket[]
+  staff          Staff[]
 
   @@unique([id, outletId])
   @@unique([id, outletId, companyId])
@@ -95,20 +96,23 @@ model Staff {
   id        String    @id @default(cuid())
   companyId String
   outletId  String?
+  stationId String?
   name      String
   role      StaffRole
   isActive  Boolean   @default(true)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
-  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  outlet  Outlet? @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Cascade)
+  company Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  outlet  Outlet?  @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Cascade)
+  station Station? @relation(fields: [stationId, outletId, companyId], references: [id, outletId, companyId], onDelete: Restrict)
   orders  Order[]
 
   @@unique([id, companyId])
   @@index([companyId])
   @@index([outletId, companyId])
   @@index([companyId, role])
+  @@index([stationId, outletId, companyId])
 }
 
 model MenuItem {
