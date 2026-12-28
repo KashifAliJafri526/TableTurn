@@ -129,6 +129,7 @@ model MenuItem {
   isAvailable Boolean  @default(true)
   isActive    Boolean  @default(true)
   isCombo     Boolean  @default(false)
+  dailyLimit  Int?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -137,9 +138,10 @@ model MenuItem {
   station Station? @relation(fields: [stationId, outletId, companyId], references: [id, outletId, companyId], onDelete: Restrict)
 
   orderItems         OrderItem[]
-  comboComponents    MenuItemComponent[] @relation("ComboParent")
-  componentOf        MenuItemComponent[] @relation("ComboComponent")
+  comboComponents    MenuItemComponent[]  @relation("ComboParent")
+  componentOf        MenuItemComponent[]  @relation("ComboComponent")
   kitchenTicketItems KitchenTicketItem[]
+  dailySales         MenuItemDailySales[]
 
   @@unique([id, outletId])
   @@index([companyId, outletId])
@@ -160,6 +162,22 @@ model MenuItemComponent {
   @@unique([comboMenuItemId, componentMenuItemId])
   @@index([outletId])
   @@index([componentMenuItemId, outletId])
+}
+
+model MenuItemDailySales {
+  id           String   @id @default(cuid())
+  outletId     String
+  menuItemId   String
+  businessDate DateTime @db.Date
+  dailyLimit   Int
+  soldCount    Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  menuItem MenuItem @relation(fields: [menuItemId, outletId], references: [id, outletId], onDelete: Cascade)
+
+  @@unique([menuItemId, businessDate])
+  @@index([outletId, businessDate])
 }
 
 model Order {

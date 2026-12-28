@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import {
   OrderSource,
   Prisma,
@@ -15,6 +17,58 @@ export interface CreateOrderInput {
     quantity: number;
   }[];
 }
+
+export class DailyLimitExceededError extends Error {
+  constructor(
+    public readonly menuItemId: string
+  ) {
+    super("Daily limit reached for one or more menu items");
+    this.name = "DailyLimitExceededError";
+  }
+}
+
+/**
+ * The Annapoorna business day runs from 6:00 AM IST
+ * until 5:59 AM IST the following calendar day.
+ *
+ * The returned Date represents UTC midnight for the
+ * corresponding business date, suitable for PostgreSQL DATE.
+ */
+export function getBusinessDate(now = new Date()): Date {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value])
+  );
+
+  const year = Number(values.year);
+  const month = Number(values.month);
+  const day = Number(values.day);
+  const hour = Number(values.hour);
+
+  const date = new Date(
+    Date.UTC(year, month - 1, day)
+  );
+
+  if (hour < 6) {
+    date.setUTCDate(date.getUTCDate() - 1);
+  }
+
+  return date;
+}
+
+type DailyReservation = {
+  menuItemId: string;
+  quantity: number;
+  dailyLimit: number;
+};
 
 export class OrderRepository {
   async create(input: CreateOrderInput) {
@@ -68,7 +122,7 @@ export class OrderRepository {
         menuItems.map((item) => [item.id, item])
       );
 
-      // Validate all kitchen routing before creating the order.
+      // Validate all kitchen routing before reserving inventory.
       for (const requestedItem of input.items) {
         const menuItem = menuItemMap.get(
           requestedItem.menuItemId
@@ -79,8 +133,6 @@ export class OrderRepository {
         }
 
         if (menuItem.isCombo) {
-          // A combo is priced as one menu item and has no
-          // independent kitchen station.
           if (
             menuItem.stationId !== null ||
             menuItem.comboComponents.length === 0
@@ -111,7 +163,6 @@ export class OrderRepository {
             }
           }
         } else {
-          // A regular menu item must have exactly one assigned station.
           if (
             !menuItem.stationId ||
             !menuItem.station ||
@@ -119,6 +170,151 @@ export class OrderRepository {
           ) {
             return null;
           }
+        }
+      }
+
+      // Aggregate consumption across direct items and combo components.
+      // This prevents the same limited item from being under-counted
+      // when it is ordered both directly and through a combo.
+      const reservationMap = new Map<
+        string,
+        DailyReservation
+      >();
+
+      const addReservation = (
+        menuItemId: string,
+        quantity: number,
+        dailyLimit: number | null
+      ) => {
+        if (dailyLimit === null) {
+          return;
+        }
+
+        if (
+          !Number.isSafeInteger(dailyLimit) ||
+          dailyLimit < 0
+        ) {
+          throw new Error(
+            `Invalid daily limit configured for menu item ${menuItemId}`
+          );
+        }
+
+        const existing = reservationMap.get(menuItemId);
+
+        const totalQuantity =
+          (existing?.quantity ?? 0) + quantity;
+
+        if (!Number.isSafeInteger(totalQuantity)) {
+          throw new Error(
+            `Daily reservation quantity overflow for ${menuItemId}`
+          );
+        }
+
+        reservationMap.set(menuItemId, {
+          menuItemId,
+          quantity: totalQuantity,
+          dailyLimit,
+        });
+      };
+
+      for (const requestedItem of input.items) {
+        const menuItem = menuItemMap.get(
+          requestedItem.menuItemId
+        );
+
+        if (!menuItem) {
+          throw new Error(
+            "Validated menu item unexpectedly missing"
+          );
+        }
+
+        // Count the combo itself if it has a daily limit.
+        addReservation(
+          menuItem.id,
+          requestedItem.quantity,
+          menuItem.dailyLimit
+        );
+
+        // Also count each limited component consumed by the combo.
+        if (menuItem.isCombo) {
+          for (const component of menuItem.comboComponents) {
+            const child = component.componentMenuItem;
+
+            const componentQuantity =
+              requestedItem.quantity * component.quantity;
+
+            addReservation(
+              child.id,
+              componentQuantity,
+              child.dailyLimit
+            );
+          }
+        }
+      }
+
+      // Use one business date for the entire transaction.
+      const businessDate = getBusinessDate();
+
+      // Deterministic ordering reduces the risk of deadlocks when
+      // simultaneous orders reserve multiple limited menu items.
+      const reservations = [...reservationMap.values()].sort(
+        (a, b) => a.menuItemId.localeCompare(b.menuItemId)
+      );
+
+      // Atomic PostgreSQL upsert.
+      //
+      // The update succeeds only when:
+      // existing soldCount + requested quantity <= dailyLimit.
+      //
+      // A zero-row RETURNING result means the limit was reached.
+      for (const reservation of reservations) {
+        const reservedRows = await tx.$queryRaw<
+          { id: string }[]
+        >`
+          INSERT INTO "MenuItemDailySales" (
+            "id",
+            "outletId",
+            "menuItemId",
+            "businessDate",
+            "dailyLimit",
+            "soldCount",
+            "createdAt",
+            "updatedAt"
+          )
+          SELECT
+            ${randomUUID()},
+            ${input.outletId},
+            ${reservation.menuItemId},
+            ${businessDate}::date,
+            ${reservation.dailyLimit},
+            ${reservation.quantity},
+            NOW(),
+            NOW()
+          WHERE
+            ${reservation.quantity} <= ${reservation.dailyLimit}
+          ON CONFLICT ("menuItemId", "businessDate")
+          DO UPDATE SET
+            "soldCount" =
+              "MenuItemDailySales"."soldCount"
+              + EXCLUDED."soldCount",
+            "dailyLimit" = EXCLUDED."dailyLimit",
+            "updatedAt" = NOW()
+          WHERE
+            "MenuItemDailySales"."outletId" =
+              EXCLUDED."outletId"
+            AND
+            "MenuItemDailySales"."soldCount"
+              + EXCLUDED."soldCount"
+              <= EXCLUDED."dailyLimit"
+          RETURNING "id"
+        `;
+
+        if (reservedRows.length !== 1) {
+          // Throwing is essential: it rolls back earlier reservations
+          // and all subsequent order/ticket writes in this transaction.
+          throw new DailyLimitExceededError(
+            reservation.menuItemId
+          );
         }
       }
 
@@ -221,8 +417,6 @@ export class OrderRepository {
         }
 
         if (menuItem.isCombo) {
-          // Expand combo components. Their quantities affect
-          // kitchen preparation, not the order price.
           for (const component of menuItem.comboComponents) {
             const child = component.componentMenuItem;
             const stationId = child.stationId;
@@ -262,7 +456,7 @@ export class OrderRepository {
       }
 
       // Create one kitchen ticket per station, inside the same
-      // transaction as the order.
+      // transaction as the order and inventory reservations.
       for (const [stationId, items] of stationItems) {
         await tx.kitchenTicket.create({
           data: {

@@ -21,7 +21,7 @@ import { createAuthenticate } from "../src/auth/authenticate";
 
 import { outletRepository } from "../src/repositories/outlet.repository";
 import { staffRepository } from "../src/repositories/staff.repository";
-import { orderRepository } from "../src/repositories/order.repository";
+import { orderRepository,getBusinessDate} from "../src/repositories/order.repository";
 
 const SECRET = "tableturn-order-integration-test-secret-123456789";
 vi.setConfig({
@@ -626,4 +626,167 @@ describe("Order creation API (PostgreSQL)", () => {
 
     expect(response.status).toBe(401);
   });
+
+  it("allows only one simultaneous order for the final available item", async () => {
+    const fixture = await createFixture();
+
+    await prisma.menuItem.update({
+      where: { id: fixture.menuItemA.id },
+      data: { dailyLimit: 1 },
+    });
+
+    const submitOrder = () =>
+      request(fixture.app)
+        .post("/api/orders")
+        .set("Authorization", `Bearer ${fixture.token}`)
+        .send({
+          outletId: fixture.outletA.id,
+          source: OrderSource.COUNTER,
+          items: [{ menuItemId: fixture.menuItemA.id, quantity: 1 }],
+        });
+
+    const responses = await Promise.all([
+      submitOrder(),
+      submitOrder(),
+    ]);
+
+    expect(responses.map((response) => response.status).sort())
+      .toEqual([201, 409]);
+
+    const sales = await prisma.menuItemDailySales.findMany({
+      where: {
+        outletId: fixture.outletA.id,
+        menuItemId: fixture.menuItemA.id,
+      },
+    });
+
+    expect(sales).toHaveLength(1);
+    expect(sales[0].soldCount).toBe(1);
+  });
+
+  it("rejects an initial order whose quantity exceeds the daily limit", async () => {
+    const fixture = await createFixture();
+
+    await prisma.menuItem.update({
+      where: { id: fixture.menuItemA.id },
+      data: { dailyLimit: 1 },
+    });
+
+    const response = await request(fixture.app)
+      .post("/api/orders")
+      .set("Authorization", `Bearer ${fixture.token}`)
+      .send({
+        outletId: fixture.outletA.id,
+        source: OrderSource.COUNTER,
+        items: [{ menuItemId: fixture.menuItemA.id, quantity: 2 }],
+      });
+
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe("DAILY_LIMIT_REACHED");
+
+    const sales = await prisma.menuItemDailySales.findMany({
+      where: { menuItemId: fixture.menuItemA.id },
+    });
+
+    expect(sales).toHaveLength(0);
+  });
+
+  it("counts limited combo components against their own daily limits", async () => {
+    const fixture = await createFixture();
+
+    await prisma.menuItem.update({
+      where: { id: fixture.menuItemA.id },
+      data: { dailyLimit: 2 },
+    });
+
+    const response = await request(fixture.app)
+      .post("/api/orders")
+      .set("Authorization", `Bearer ${fixture.token}`)
+      .send({
+        outletId: fixture.outletA.id,
+        source: OrderSource.COUNTER,
+        items: [{ menuItemId: fixture.comboItem.id, quantity: 1 }],
+      });
+
+    expect(response.status).toBe(201);
+
+    const sales = await prisma.menuItemDailySales.findUnique({
+      where: {
+        menuItemId_businessDate: {
+          menuItemId: fixture.menuItemA.id,
+          businessDate: getBusinessDate(),
+        },
+      },
+    });
+
+    expect(sales).not.toBeNull();
+    expect(sales?.soldCount).toBe(2);
+    expect(sales?.dailyLimit).toBe(2);
+  });
+
+  it("rolls back earlier reservations when a later item exceeds its limit", async () => {
+    const fixture = await createFixture();
+
+    // The repository reserves items in menuItemId order.
+    // Make the first item valid and the second item invalid.
+    const [firstItem, secondItem] = [
+      fixture.menuItemA,
+      fixture.coffeeItem,
+    ].sort((a, b) => a.id.localeCompare(b.id));
+
+    await prisma.menuItem.update({
+      where: { id: firstItem.id },
+      data: { dailyLimit: 5 },
+    });
+
+    await prisma.menuItem.update({
+      where: { id: secondItem.id },
+      data: { dailyLimit: 1 },
+    });
+
+    const response = await request(fixture.app)
+      .post("/api/orders")
+      .set("Authorization", `Bearer ${fixture.token}`)
+      .send({
+        outletId: fixture.outletA.id,
+        source: OrderSource.COUNTER,
+        items: [
+          { menuItemId: firstItem.id, quantity: 1 },
+          { menuItemId: secondItem.id, quantity: 2 },
+        ],
+      });
+
+    expect(response.status).toBe(409);
+
+    const sales = await prisma.menuItemDailySales.findMany({
+      where: {
+        menuItemId: {
+          in: [firstItem.id, secondItem.id],
+        },
+      },
+    });
+
+    expect(sales).toHaveLength(0);
+  });
+
+  it("uses a business day that starts at 6:00 AM IST", () => {
+    // 05:59:59.999 IST on December 28.
+    const beforeBoundary = getBusinessDate(
+      new Date("2026-12-28T00:29:59.999Z")
+    );
+
+    // Exactly 06:00:00 IST on December 28.
+    const atBoundary = getBusinessDate(
+      new Date("2026-12-28T00:30:00.000Z")
+    );
+
+    expect(beforeBoundary.toISOString()).toBe(
+      "2026-12-27T00:00:00.000Z"
+    );
+
+    expect(atBoundary.toISOString()).toBe(
+      "2026-12-28T00:00:00.000Z"
+    );
+  });
+
 });

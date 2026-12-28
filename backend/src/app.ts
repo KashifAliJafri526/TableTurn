@@ -14,7 +14,11 @@ import {
   type Permission,
 } from "./auth/permissions";
 
-import type { CreateOrderInput } from "./repositories/order.repository";
+import {
+  DailyLimitExceededError,
+  type CreateOrderInput,
+} from "./repositories/order.repository";
+
 import type { KitchenTicketRepository } from "./repositories/kitchen-ticket.repository";
 
 interface StaffContext {
@@ -251,13 +255,30 @@ export function createApp({
         });
       }
 
-      const order = await orderRepository.create({
-        companyId: staff.companyId,
-        outletId: normalizedOutletId,
-        staffId: staff.staffId,
-        source: orderSource,
-        items: normalizedItems,
-      });
+      // Create order with daily-limit error handling.
+      let order: unknown | null;
+
+      try {
+        order = await orderRepository.create({
+          companyId: staff.companyId,
+          outletId: normalizedOutletId,
+          staffId: staff.staffId,
+          source: orderSource,
+          items: normalizedItems,
+        });
+      } catch (error) {
+        if (error instanceof DailyLimitExceededError) {
+          return res.status(409).json({
+            success: false,
+            message:
+              "Daily limit reached for one or more menu items",
+            code: "DAILY_LIMIT_REACHED",
+            menuItemId: error.menuItemId,
+          });
+        }
+
+        throw error;
+      }
 
       if (!order) {
         return res.status(400).json({
@@ -320,7 +341,8 @@ export function createApp({
         if (!staff.outletId || !staff.stationId) {
           return res.status(403).json({
             success: false,
-            message: "No kitchen station is assigned to this staff member",
+            message:
+              "No kitchen station is assigned to this staff member",
           });
         }
 
@@ -330,7 +352,8 @@ export function createApp({
         ) {
           return res.status(403).json({
             success: false,
-            message: "You cannot access another kitchen station",
+            message:
+              "You cannot access another kitchen station",
           });
         }
 
@@ -351,7 +374,8 @@ export function createApp({
       } else {
         return res.status(403).json({
           success: false,
-          message: "You do not have permission to view kitchen tickets",
+          message:
+            "You do not have permission to view kitchen tickets",
         });
       }
 
@@ -390,14 +414,16 @@ export function createApp({
       ) {
         return res.status(403).json({
           success: false,
-          message: "You do not have permission to update kitchen tickets",
+          message:
+            "You do not have permission to update kitchen tickets",
         });
       }
 
       if (!staff.outletId || !staff.stationId) {
         return res.status(403).json({
           success: false,
-          message: "No kitchen station is assigned to this staff member",
+          message:
+            "No kitchen station is assigned to this staff member",
         });
       }
 
@@ -421,7 +447,8 @@ export function createApp({
       ) {
         return res.status(400).json({
           success: false,
-          message: "Invalid action. Use MARK_READY or UNDO_READY",
+          message:
+            "Invalid action. Use MARK_READY or UNDO_READY",
         });
       }
 
