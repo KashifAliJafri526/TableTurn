@@ -60,11 +60,12 @@ model Outlet {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  stations  Station[]
-  staff     Staff[]
-  menuItems MenuItem[]
-  orders    Order[]
+  company         Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  stations        Station[]
+  staff           Staff[]
+  menuItems       MenuItem[]
+  menuItemImports MenuItemImport[]
+  orders          Order[]
 
   @@unique([id, companyId])
   @@unique([companyId, name])
@@ -116,22 +117,23 @@ model Staff {
 }
 
 model MenuItem {
-  id          String   @id @default(cuid())
-  companyId   String
-  outletId    String
-  stationId   String?
-  name        String
-  shortName   String?
-  description String?
-  category    String?
-  gstRate     Decimal  @default(0) @db.Decimal(5, 2)
-  price       Decimal  @db.Decimal(10, 2)
-  isAvailable Boolean  @default(true)
-  isActive    Boolean  @default(true)
-  isCombo     Boolean  @default(false)
-  dailyLimit  Int?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id                 String   @id @default(cuid())
+  companyId          String
+  outletId           String
+  stationId          String?
+  name               String
+  shortName          String?
+  description        String?
+  category           String?
+  availabilityTiming String?
+  gstRate            Decimal  @default(0) @db.Decimal(5, 2)
+  price              Decimal  @db.Decimal(10, 2)
+  isAvailable        Boolean  @default(true)
+  isActive           Boolean  @default(true)
+  isCombo            Boolean  @default(false)
+  dailyLimit         Int?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
   company Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
   outlet  Outlet   @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Cascade)
@@ -142,6 +144,7 @@ model MenuItem {
   componentOf        MenuItemComponent[]  @relation("ComboComponent")
   kitchenTicketItems KitchenTicketItem[]
   dailySales         MenuItemDailySales[]
+  importSource       MenuItemImport?
 
   @@unique([id, outletId])
   @@index([companyId, outletId])
@@ -266,4 +269,30 @@ model KitchenTicketItem {
   @@index([ticketId, orderId, outletId])
   @@index([orderItemId, orderId, outletId])
   @@index([menuItemId, outletId])
+}
+
+model MenuItemImport {
+  id         String  @id @default(cuid())
+  companyId  String
+  outletId   String
+  menuItemId String?
+
+  sourceKey       String
+  sourceWorkbook  String
+  sourceSheet     String
+  sourceRowNumber Int
+  sourceItemCode  String?
+  sourceItemName  String
+  sourceHash      String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  outlet   Outlet    @relation(fields: [outletId, companyId], references: [id, companyId], onDelete: Cascade)
+  menuItem MenuItem? @relation(fields: [menuItemId, outletId], references: [id, outletId], onDelete: Cascade)
+
+  @@unique([outletId, sourceKey])
+  @@unique([menuItemId, outletId])
+  @@index([companyId, outletId])
+  @@index([sourceWorkbook, sourceSheet, sourceRowNumber])
 }
