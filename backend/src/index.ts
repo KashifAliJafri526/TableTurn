@@ -1,4 +1,4 @@
-import "dotenv/config";
+﻿import "dotenv/config";
 
 import { createApp } from "./app";
 import { prisma } from "./db/prisma";
@@ -7,6 +7,7 @@ import { createAuthenticate } from "./auth/authenticate";
 import { outletRepository } from "./repositories/outlet.repository";
 import { staffRepository } from "./repositories/staff.repository";
 import { orderRepository } from "./repositories/order.repository";
+import { menuImportQueue } from "./menu-import/queue";
 
 const PORT = Number(process.env.PORT) || 3000;
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -24,6 +25,7 @@ const app = createApp({
   outletRepository,
   orderRepository,
   authenticate,
+  menuImportQueue,
 });
 
 const server = app.listen(PORT, "0.0.0.0", () => {
@@ -34,6 +36,7 @@ async function shutdown() {
   console.log("Shutting down TableTurn API...");
 
   server.close(async () => {
+    await menuImportQueue.close();
     await prisma.$disconnect();
     process.exit(0);
   });
@@ -41,3 +44,4 @@ async function shutdown() {
 
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+

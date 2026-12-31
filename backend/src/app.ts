@@ -2,6 +2,8 @@
   type Request,
   type RequestHandler,
 } from "express";
+import type { Queue } from "bullmq";
+import type { MenuImportJobData } from "./menu-import/types";
 
 import {
   OrderSource,
@@ -49,6 +51,7 @@ interface AppDependencies {
   orderRepository: OrderRepository;
   kitchenTicketRepository?: KitchenTicketRepository;
   authenticate: RequestHandler;
+  menuImportQueue?: Queue<MenuImportJobData>;
 }
 
 const SOURCE_PERMISSIONS: Record<OrderSource, Permission> = {
@@ -63,6 +66,7 @@ export function createApp({
   orderRepository,
   kitchenTicketRepository,
   authenticate,
+  menuImportQueue,
 }: AppDependencies) {
   const app = express();
 
@@ -515,5 +519,91 @@ export function createApp({
     }
   );
 
+
+  // Queue a company-scoped menu dry-run import
+  app.post(
+    "/api/v1/imports/menu",
+    authenticate,
+    async (req, res) => {
+      const staff = (req as AuthenticatedRequest).user;
+
+      if (!staff) {
+        return res.status(401).json({ success: false, message: "Unauthorized" });
+      }
+
+      if (!canPerform(staff.role, "menu:manage")) {
+        return res.status(403).json({
+          success: false,
+          message: "You do not have permission to manage menu imports",
+        });
+      }
+
+      if (!menuImportQueue) {
+        return res.status(503).json({
+          success: false,
+          message: "Menu import queue is unavailable",
+        });
+      }
+
+      const job = await menuImportQueue.add(
+        "dry-run",
+        { companyId: staff.companyId, requestedBy: staff.staffId },
+        { removeOnComplete: 50, removeOnFail: 20 }
+      );
+
+      return res.status(202).json({
+        success: true,
+        jobId: job.id,
+        statusUrl: `/api/v1/imports/menu/${job.id}`,
+        dryRun: true,
+      });
+    }
+  );
+
+  // Read a menu import report only within the requesting company
+  app.get(
+    "/api/v1/imports/menu/:id",
+    authenticate,
+    async (req, res) => {
+      const staff = (req as AuthenticatedRequest).user;
+
+      if (!staff) {
+        return res.status(401).json({ success: false, message: "Unauthorized" });
+      }
+
+      if (!canPerform(staff.role, "menu:manage")) {
+        return res.status(403).json({
+          success: false,
+          message: "You do not have permission to view menu imports",
+        });
+      }
+
+      if (!menuImportQueue) {
+        return res.status(503).json({
+          success: false,
+          message: "Menu import queue is unavailable",
+        });
+      }
+
+      const jobId = req.params.id;
+      const job = await menuImportQueue.getJob(jobId);
+
+      if (!job || job.data.companyId !== staff.companyId) {
+        return res.status(404).json({
+          success: false,
+          message: "Menu import job not found",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        jobId,
+        state: await job.getState(),
+        report: job.returnvalue ?? null,
+        error: job.failedReason || null,
+      });
+    }
+  );
   return app;
 }
+

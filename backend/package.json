@@ -7,7 +7,8 @@
     "test": "vitest run",
     "dev": "tsx watch src/index.ts",
     "build": "prisma generate && tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "worker": "tsx src/menu-import/worker.ts"
   },
   "keywords": [],
   "author": "",
@@ -15,8 +16,11 @@
   "type": "commonjs",
   "dependencies": {
     "@prisma/client": "^6.19.0",
+    "bullmq": "^6.9.13",
     "dotenv": "^18.0.10",
+    "exceljs": "^4.4.0",
     "express": "^5.3.0",
+    "ioredis": "^6.2.0",
     "jsonwebtoken": "^9.0.3"
   },
   "devDependencies": {
