@@ -13,6 +13,8 @@ COPY src ./src
 
 # Generate Prisma Client and compile TypeScript
 ENV DATABASE_URL="postgresql://postgres:postgres@localhost:5432/tableturn?schema=public"
+ENV SHADOW_DATABASE_URL="postgresql://postgres:postgres@localhost:5432/tableturn_shadow?schema=public"
+
 RUN npm run build
 
 FROM node:22-alpine
